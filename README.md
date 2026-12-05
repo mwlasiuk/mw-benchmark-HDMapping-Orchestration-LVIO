@@ -22,11 +22,12 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 | lviorf | [mwlasiuk/mw-lviorf](https://github.com/mwlasiuk/mw-lviorf) |
 | SR-LIVO | [mwlasiuk/mw-sr_livo](https://github.com/mwlasiuk/mw-sr_livo) |
 | PA-LVIO | [mwlasiuk/mw-PA-LVIO](https://github.com/mwlasiuk/mw-PA-LVIO) |
+| mVIL-Fusion | [mwlasiuk/mw-mVIL-Fusion](https://github.com/mwlasiuk/mw-mVIL-Fusion) |
 
-> **Status.** All fifteen images build. The default dataset is **BUNKER** `reg-1` (Bunker DVI), the LIO
-> benchmark's sequence, with its HDMapping ground-truth session and FARO reference map; 13 algorithms
+> **Status.** All sixteen images build. The default dataset is **BUNKER** `reg-1` (Bunker DVI), the LIO
+> benchmark's sequence, with its HDMapping ground-truth session and FARO reference map; 14 algorithms
 > run on it (COIN-LIO and RI-LIO cannot run on a Livox). **COCO** (Newer College, 4 sequences) is a
-> second dataset for all fifteen algorithms, without a reference map.
+> second dataset for all sixteen algorithms, without a reference map.
 >
 > SE3-LIVOM and FAST-LIVO (v1) were added on 2026-12-01 and have so far run only on reg-1 and
 > quad-easy:
@@ -108,6 +109,23 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 > - reg-1: APE 0.075 m (RPE 0.72 %). Map F-score 0.534 (precision 0.612, recall 0.474), second after SE3-LIVOM.
 >
 > See `algorithms/PA-LVIO/NOTES.md`.
+>
+> mVIL-Fusion (a VINS-Mono window with LiDAR feature depth, A-LOAM local mapping and a Scan Context pose graph;
+> COCO and BUNKER) was added on 2026-12-05 and has so far run only on reg-1 and quad-easy.
+> - Settings: the authors' outdoor setting on COCO and their indoor setting on BUNKER (reg-1 is indoor).
+>   Only the indoor setting feeds the LiDAR (ICP, LOAM pose) back into the VIO window.
+> - Its LiDAR nodes rebuild rings from the elevation with fixed Velodyne-style models. The shipped 16-beam
+>   ±15° model keeps 45 % of the Ouster and 47 % of the Mid-360 points. Point times come from the azimuth,
+>   which does not fit the Mid-360 (about 18 turns per scan).
+> - quad-easy: APE 0.417 m (RPE 3.92 %).
+> - reg-1: APE 1.910 m (RPE 5.92 %), map F-score 0.193. It breaks at the robot's second stop. The indoor
+>   setting's zero-velocity code stores the LiDAR pose at the first stop and never re-arms it (only another
+>   mode does), so every later zero-velocity scan resets the pose to it, 19 m back. VINS restarts follow.
+>   Without the LiDAR feedback (diagnostic only) it gets 0.520 m.
+> - Its global node crashed in 2 of 3 runs (`global_octree` on quad-easy, `global_ikdtree` in one reg-1 run).
+>   The evaluated trajectory and map come from its local mapper.
+>
+> See `algorithms/mVIL-Fusion/NOTES.md`.
 >
 > Full run of 2026-11-21 (before SE3-LIVOM):
 > - reg-1: all 4 algorithms ran and were evaluated.
@@ -311,13 +329,13 @@ chmod +x start_benchmark.sh validate.sh clean.sh algos_lib.sh common/*.sh \
     steps/9_compare_maps/compare_maps.sh \
     algorithms/*/run.sh algorithms/LVI-SAM/lvio/lvio_imu_virtual_frame.py \
     algorithms/lviorf/lvio/lvio_imu_virtual_frame.py algorithms/SR-LIVO/lvio/lvio_imu_virtual_frame.py \
-    algorithms/PA-LVIO/lvio/lvio_imu_virtual_frame.py
+    algorithms/PA-LVIO/lvio/lvio_imu_virtual_frame.py algorithms/mVIL-Fusion/lvio/lvio_imu_virtual_frame.py
 ```
 
 # 2. Run
 
 All commands are run from the repository root. Algorithm ids are the `id` column of
-[algorithms.conf](algorithms.conf): `coin-lio fast-livo2 r3live lvi-sam coco-lic se3-livom fast-livo ri-lio instant-livo omni-livo r2live clic lviorf sr-livo pa-lvio`. Sequence ids are
+[algorithms.conf](algorithms.conf): `coin-lio fast-livo2 r3live lvi-sam coco-lic se3-livom fast-livo ri-lio instant-livo omni-livo r2live clic lviorf sr-livo pa-lvio mvil-fusion`. Sequence ids are
 the `id` column of [sequences.conf](sequences.conf). An unknown id aborts and prints the known ones.
 
 ## 2.1 Full automation
@@ -389,10 +407,10 @@ own `input` kind.
 | --- | --- | --- |
 | `/os_cloud_node/points` | original Ouster cloud, organized 128 × 1024 | COIN-LIO, FAST-LIVO2, r3live, FAST-LIVO, RI-LIO (reflectivity → 8 bit in its container), Instant-LIVO, Omni-LIVO, R2LIVE, SR-LIVO, PA-LVIO |
 | `/os_cloud_node/imu` | original Ouster IMU, 100 Hz | COIN-LIO, r3live, RI-LIO, R2LIVE, CLIC |
-| `/alphasense_driver_ros/imu` | original Alphasense IMU, 200 Hz | FAST-LIVO2, LVI-SAM, Coco-LIC, SE3-LIVOM, FAST-LIVO, Instant-LIVO, Omni-LIVO, lviorf, SR-LIVO, PA-LVIO |
+| `/alphasense_driver_ros/imu` | original Alphasense IMU, 200 Hz | FAST-LIVO2, LVI-SAM, Coco-LIC, SE3-LIVOM, FAST-LIVO, Instant-LIVO, Omni-LIVO, lviorf, SR-LIVO, PA-LVIO, mVIL-Fusion |
 | `/alphasense_driver_ros/cam0/compressed` | original cam0 fisheye, JPEG, 30 Hz | FAST-LIVO2, LVI-SAM, SE3-LIVOM, Instant-LIVO, Omni-LIVO, R2LIVE, CLIC (decoded in its container), lviorf |
-| `/lvio/points_xyzirt` | **derived**: the Ouster cloud in Velodyne layout (`x y z intensity` f32, `ring` u16, `time` f32 s from scan start), zero returns removed, sorted by time | LVI-SAM, Coco-LIC, SE3-LIVOM, CLIC, lviorf |
-| `/lvio/cam0_rect/compressed` | **derived**: cam0 undistorted to a pinhole camera (720 × 540, fx 272.29, fy 273.70, cx 357.52, cy 255.50, no distortion), JPEG, 30 Hz | r3live, Coco-LIC, FAST-LIVO, SR-LIVO, PA-LVIO |
+| `/lvio/points_xyzirt` | **derived**: the Ouster cloud in Velodyne layout (`x y z intensity` f32, `ring` u16, `time` f32 s from scan start), zero returns removed, sorted by time | LVI-SAM, Coco-LIC, SE3-LIVOM, CLIC, lviorf, mVIL-Fusion |
+| `/lvio/cam0_rect/compressed` | **derived**: cam0 undistorted to a pinhole camera (720 × 540, fx 272.29, fy 273.70, cx 357.52, cy 255.50, no distortion), JPEG, 30 Hz | r3live, Coco-LIC, FAST-LIVO, SR-LIVO, PA-LVIO, mVIL-Fusion |
 
 The raw Ouster packets and cameras 1, 3 and 4 are dropped. Derived messages keep the header and
 bag time of their source message. Bags are written to `<name>.partial` first and renamed only when
@@ -433,6 +451,7 @@ Each `algorithms/<dir>/Dockerfile` is built as `<id>_<distro>`:
 | `lviorf_melodic` | Ubuntu 18.04, ROS Melodic | as `lvi-sam_melodic` (GTSAM 4.0 PPA, Ceres 1.14) plus GeographicLib and `imu_filter_madgwick`; message headers generated first; LVI-SAM's IMU adapter script (BUNKER: g → m/s²); no source patches |
 | `sr-livo_noetic` | Ubuntu 20.04, ROS Noetic | Ceres 1.14, PCL 1.10, OpenCV 4.2 from apt (its tested versions); Livox-SDK + `livox_ros_driver` (CustomMsg), message headers generated first; `python-is-python3` for LVI-SAM's IMU adapter script (BUNKER: g → m/s²) |
 | `pa-lvio_noetic` | `nvidia/cuda:12.8.1-devel-ubuntu20.04`, ROS Noetic | the fork's own Dockerfile and the library tarballs vendored in the fork: Livox-SDK 2.3.0, abseil, oneTBB 2023.1, Ceres 2.2.0, OpenCV 4.12 + contrib with CUDA (built for compute capability 12.0, build arg `OPENCV_CUDA_ARCH_BIN`); CUDA 12.8 instead of its 11.4, which cannot target the RTX 50 series; `livox_ros_driver` in its own workspace; RViz added; `python-is-python3` for LVI-SAM's IMU adapter script (BUNKER); 20.7 GB; **needs the NVIDIA GPU at run time** (`LVIO_GPU=1`) |
+| `mvil-fusion_melodic` | Ubuntu 18.04, ROS Melodic | GTSAM 4.0 PPA, apt Ceres 1.13; fast_gicp built as a static library from the zip the repo ships (its CMake links `build/libfast_gicp.a`; the README does not mention it); LVI-SAM's IMU adapter script (BUNKER: g → m/s²); no source patches |
 
 | Argument or setting | Purpose | Default |
 | --- | --- | --- |
@@ -452,7 +471,7 @@ ONLY_ALGOS="fast-livo2" ONLY_SEQUENCES="stairs" ./steps/3_run_benchmark/run_benc
 For every (sequence, algorithm) pair, `algorithms/<dir>/run.sh` starts the image with the common
 bag mounted read-only and `results/<sequence>/<id>/` mounted as the output:
 
-- **play mode** (COIN-LIO, FAST-LIVO2, r3live, LVI-SAM, FAST-LIVO, RI-LIO, Instant-LIVO, Omni-LIVO, R2LIVE, lviorf, SR-LIVO, PA-LVIO): `roslaunch` the algorithm, `rosbag record`
+- **play mode** (COIN-LIO, FAST-LIVO2, r3live, LVI-SAM, FAST-LIVO, RI-LIO, Instant-LIVO, Omni-LIVO, R2LIVE, lviorf, SR-LIVO, PA-LVIO, mVIL-Fusion): `roslaunch` the algorithm, `rosbag record`
   its output topics, `rosbag play --clock` only the topics it needs, wait 10 s (`LVIO_DRAIN_SECONDS`; PA-LVIO: 60 s), stop the recorder,
   then stop the algorithm with SIGINT, allowing up to 180 s for map saving.
 - **offline mode** (Coco-LIC, SE3-LIVOM, CLIC): the algorithm reads the bag file itself and exits when done.
@@ -565,6 +584,7 @@ results/<sequence>/<id>/export/
 | lviorf | `/lviorf/mapping/odometry`, `odom` → LiDAR, 10 Hz; keyframes from the last `/lviorf/mapping/path` | its own `lviorf_map/GlobalMap.pcd`: the deskewed scans of the loop-closed keyframes, voxel-downsampled at 0.4 m (lviorf extracts no features) |
 | SR-LIVO | its own TUM file `pose.txt` (IMU pose of each reconstructed sweep, stamped with its end = the image time), `camera_init` → Alphasense IMU (BUNKER: Livox IMU), 10 Hz (COCO) / 15 Hz (BUNKER) | its own `rgb_map.pcd`, saved on shutdown: the colour map's points seen in at least 3 images, so **only the points inside the camera's view**, as FAST-LIVO2 |
 | PA-LVIO | its own TUM file `trajectory.csv` (despite the name; the INS pose at every IMU sample), local level frame (z down, heading 0 at initialisation) → Alphasense IMU (BUNKER: Livox IMU rotated into front-right-down), 200 Hz | its own `lvio_map.pcd` (binary_compressed), saved on shutdown with `is_save_pointcloud` (shipped false): the full scans of all marginalised keyframes at their final poses, random 1/10 sample |
+| mVIL-Fusion | its own TUM file `Midend.txt` (the local mapper's LOAM scan-to-map pose, = `/aft_mapped_to_init`; the pose of the scan end, stamped with the scan start), `/world` → LiDAR, 10 Hz | sum of `/velodyne_cloud_registered` (its registered full-resolution scans: the points its elevation ring model keeps). The global node's `Map.pcd` / `Backend.txt` are not exported: written on shutdown, lost when that node crashes |
 
 - **Timestamps.** FAST-LIVO2 and r3live stamp `/aft_mapped_to_init` with the publish time
   (`ros::Time::now()`), which lags the measurement. For r3live the lag is a median of 0.13–4.6 s per
@@ -920,6 +940,7 @@ the image rate it was designed for. Details and code references: `algorithms/<AL
 | lviorf | XYZIRT | Alphasense + madgwick orientation (9-axis mode, as its shipped LVI-SAM-dataset config) | cam0 fisheye (`KANNALA_BRANDT`), raw | 30 Hz (its tracker publishes 20 Hz) |
 | SR-LIVO | Ouster (`lidar_type 3`, its Ouster reader) | Alphasense | cam0 rectified (pinhole only) | 10 Hz (keep 1 of 3: the image stamps cut its sweeps, so one sweep per Ouster revolution) |
 | PA-LVIO | Ouster (`lidar_type` 3, 128 lines) | Alphasense (already front-right-down as PA-LVIO requires: used as is) | cam0 rectified (pinhole) | 30 Hz (all) |
+| mVIL-Fusion | XYZIRT; its own elevation ring model (`sensor_type` 16 as shipped: the ±15° band, 45 % of the points) and time from the azimuth | Alphasense | cam0 rectified, `PINHOLE` | 30 Hz in (its tracker publishes 10 Hz) |
 
 **BUNKER** (`config/bunker/` of each algorithm). The camera is always the D455F colour stream,
 undistorted (SE3-LIVOM: raw, it undistorts the image itself); the IMU is always the Livox Mid-360's own.
@@ -941,6 +962,7 @@ undistorted (SE3-LIVOM: raw, it undistorts the image itself); the IMU is always 
 | lviorf | XYZIRT, `N_SCAN` 4 (`sensor: livox`, the same reader) | Livox × 9.80665 (LVI-SAM's adapter, no rotation) + madgwick | D455F rectified, `PINHOLE` | 15 Hz |
 | SR-LIVO | XYZIRT (`lidar_type 2`, its Velodyne reader: its Livox reader keeps only points with x > 0.7 m) | Livox × 9.80665 (LVI-SAM's adapter, no rotation) | D455F rectified | 15 Hz (all; the image stamps cut its sweeps) |
 | PA-LVIO | Livox CustomMsg (`lidar_type` 1, 4 lines; its tag filter needs no patch) | Livox rotated 180° about x into front-right-down and × 9.80665 (LVI-SAM's adapter) | D455F rectified | 15 Hz (all) |
+| mVIL-Fusion | XYZIRT; the same ring model (−7..15°, 47 % of the points); its time-from-azimuth model does not fit the Mid-360 | Livox × 9.80665 (LVI-SAM's adapter, no rotation) | D455F rectified, `PINHOLE` | 15 Hz in (its tracker publishes 10 Hz) |
 
 The extrinsics (Livox IMU ↔ LiDAR from the Mid-360 manual; LiDAR ↔ camera and the camera time
 offset of −0.03 s estimated from the data) are in
@@ -989,9 +1011,12 @@ results/
     ├── sr-livo/       recorded-sr-livo.bag       /Odometry_after_opt, /path
     │                  pose.txt                   SR-LIVO's TUM trajectory (also velocity.txt, bias.txt)
     │                  rgb_map.pcd                colour map saved on shutdown
-    └── pa-lvio/       recorded-pa-lvio.bag       /lidar/pose
-                       trajectory.csv             PA-LVIO's TUM trajectory, IMU rate (also lvio.log, statistics)
-                       lvio_map.pcd               LiDAR map saved on shutdown (also lvio_rgb_map.pcd, unused)
+    ├── pa-lvio/       recorded-pa-lvio.bag       /lidar/pose
+    │                  trajectory.csv             PA-LVIO's TUM trajectory, IMU rate (also lvio.log, statistics)
+    │                  lvio_map.pcd               LiDAR map saved on shutdown (also lvio_rgb_map.pcd, unused)
+    └── mvil-fusion/   recorded-mvil-fusion.bag   /velodyne_cloud_registered, /aft_mapped_to_init, /vils_estimator/odometry
+                       Midend.txt                 mVIL-Fusion's TUM trajectory, local mapping (also Frontend.txt: the VIO)
+                       Backend.txt, Map.pcd       global node, written on shutdown (missing if that node crashed)
 ```
 
 Every folder also contains:
