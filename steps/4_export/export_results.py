@@ -21,7 +21,7 @@ Spec sources (see the export.yaml files):
                 tum_file   a TUM file the algorithm wrote (glob relative to the run folder, one match)
                 path_last  the poses of the last nav_msgs/Path message of a topic
     map         accumulate world-frame PointCloud2 topic of recorded-<id>.bag, summed
-                pcd        a PCD file the algorithm saved (ascii or binary)
+                pcd        a PCD file the algorithm saved (ascii, binary or binary_compressed)
                 reconstruct  LiDAR scans of the common bag (per-point 'time' from the header = scan start)
                            placed with the exported trajectory, interpolated per point, and the LiDAR pose in
                            the body frame ('extrinsic'); used when an algorithm saves no map
@@ -313,8 +313,43 @@ def attr_fields(attribute):
     return ATTR_FIELDS[attribute]
 
 
+def lzf_decompress(data, out_len):
+    """LZF (liblzf, as PCL's binary_compressed PCD) -> bytes of length out_len."""
+    out = bytearray(out_len)
+    ip = op = 0
+    n = len(data)
+    while ip < n:
+        ctrl = data[ip]
+        ip += 1
+        if ctrl < 32:                              # literal run of ctrl + 1 bytes
+            length = ctrl + 1
+            out[op:op + length] = data[ip:ip + length]
+            ip += length
+            op += length
+            continue
+        length = ctrl >> 5                         # back reference
+        if length == 7:
+            length += data[ip]
+            ip += 1
+        length += 2
+        ref = op - ((ctrl & 0x1f) << 8) - data[ip] - 1
+        ip += 1
+        if ref < 0 or op + length > out_len:
+            raise ExportError('corrupt LZF data')
+        dist = op - ref
+        if dist >= length:
+            out[op:op + length] = out[ref:ref + length]
+        else:                                      # overlapping: repeat the last dist bytes
+            chunk = bytes(out[ref:op])
+            out[op:op + length] = (chunk * (length // dist + 1))[:length]
+        op += length
+    if op != out_len:
+        raise ExportError(f'LZF data decompressed to {op} bytes, expected {out_len}')
+    return bytes(out)
+
+
 def read_pcd(path):
-    """Read a PCD file (ascii or binary) into a structured array."""
+    """Read a PCD file (ascii, binary or binary_compressed) into a structured array."""
     with open(path, 'rb') as f:
         header = {}
         while True:
@@ -344,6 +379,23 @@ def read_pcd(path):
         if len(body) < n * dtype.itemsize:
             raise ExportError(f'{path}: truncated binary data')
         return np.frombuffer(body, dtype=dtype, count=n)
+    if kind == 'binary_compressed':
+        # uint32 compressed size, uint32 uncompressed size, LZF data; uncompressed, each field is stored
+        # for all points before the next field (structure of arrays)
+        if len(body) < 8:
+            raise ExportError(f'{path}: truncated binary_compressed header')
+        c_size, u_size = np.frombuffer(body[:8], dtype='<u4')
+        if u_size != n * dtype.itemsize:
+            raise ExportError(f'{path}: uncompressed size {u_size} != {n} points x {dtype.itemsize} bytes')
+        raw = lzf_decompress(body[8:8 + int(c_size)], int(u_size))
+        out = np.empty(n, dtype=dtype)
+        offset = 0
+        for name in names:
+            field = dtype.fields[name][0]
+            count = field.itemsize // field.base.itemsize
+            out[name] = np.frombuffer(raw, dtype=field.base, count=n * count, offset=offset).reshape(out[name].shape)
+            offset += n * field.itemsize
+        return out
     if kind == 'ascii':
         if any(c > 1 for c in counts):
             raise ExportError(f'{path}: ascii PCD with COUNT > 1 is not supported')
