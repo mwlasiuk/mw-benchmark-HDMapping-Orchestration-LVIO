@@ -25,6 +25,7 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 | mVIL-Fusion | [mwlasiuk/mw-mVIL-Fusion](https://github.com/mwlasiuk/mw-mVIL-Fusion) |
 | MINS | [mwlasiuk/mw-MINS](https://github.com/mwlasiuk/mw-MINS) |
 | COIN-BIEVR | [mwlasiuk/mw-COIN-BIEVR-extended](https://github.com/mwlasiuk/mw-COIN-BIEVR-extended) |
+| EMV-LIO | [mwlasiuk/mw-EMV-LIO](https://github.com/mwlasiuk/mw-EMV-LIO) |
 
 > **Status.** All eighteen images build. The default dataset is **BUNKER** `reg-1` (Bunker DVI), the LIO
 > benchmark's sequence, with its HDMapping ground-truth session and FARO reference map; 16 algorithms
@@ -157,6 +158,21 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 >   trajectory).
 >
 > See `algorithms/COIN-BIEVR/NOTES.md`.
+>
+> EMV-LIO (LVI-SAM reworked with multi-camera VINS and ikd-Tree scan-to-map; COCO and BUNKER) was added on
+> 2026-12-06 and has so far run only on reg-1 and quad-easy. It is reported as is, not tuned.
+> - One camera on both datasets (cam0, D455F), as Omni-LIVO. Its LiDAR-IMU rotation handling is consistent only for
+>   aligned axes, so it uses the Ouster IMU on COCO (the Livox IMU on BUNKER). No source patches; the build adds
+>   Boost `timer` to its CMake (as LVI-SAM's), which GTSAM 4.0 needs.
+> - Its VINS reboots constantly (66 times on quad-easy, 71 on reg-1: "big IMU acc bias", "big speed"). Its
+>   LiDAR-aided VINS initialisation gives VINS the camera's rotation as the IMU orientation (as on the authors' rig).
+>   The scan matching takes its translation guess only from VINS, so the trajectory breaks when VINS diverges:
+> - quad-easy: APE 23.36 m (RPE 17.1 %). Clean for 88 s, then jumps during the VINS reboot bursts.
+> - reg-1: APE 75.80 m (RPE 225 %), map F-score 0.000. It breaks at 10.6 s, when VINS starts.
+> - Diagnostics (camera not played): quad-easy 0.070 m; reg-1 18.5 m (with no VINS there is no translation guess,
+>   and it stalls from about 70 s, as lviorf's LiDAR-only run).
+>
+> See `algorithms/EMV-LIO/NOTES.md`.
 >
 > Full run of 2026-11-21 (before SE3-LIVOM):
 > - reg-1: all 4 algorithms ran and were evaluated.
@@ -360,13 +376,14 @@ chmod +x start_benchmark.sh validate.sh clean.sh algos_lib.sh common/*.sh \
     steps/9_compare_maps/compare_maps.sh \
     algorithms/*/run.sh algorithms/LVI-SAM/lvio/lvio_imu_virtual_frame.py \
     algorithms/lviorf/lvio/lvio_imu_virtual_frame.py algorithms/SR-LIVO/lvio/lvio_imu_virtual_frame.py \
-    algorithms/PA-LVIO/lvio/lvio_imu_virtual_frame.py algorithms/mVIL-Fusion/lvio/lvio_imu_virtual_frame.py
+    algorithms/PA-LVIO/lvio/lvio_imu_virtual_frame.py algorithms/mVIL-Fusion/lvio/lvio_imu_virtual_frame.py \
+    algorithms/EMV-LIO/lvio/lvio_imu_virtual_frame.py
 ```
 
 # 2. Run
 
 All commands are run from the repository root. Algorithm ids are the `id` column of
-[algorithms.conf](algorithms.conf): `coin-lio fast-livo2 r3live lvi-sam coco-lic se3-livom fast-livo ri-lio instant-livo omni-livo r2live clic lviorf sr-livo pa-lvio mvil-fusion mins coin-bievr`. Sequence ids are
+[algorithms.conf](algorithms.conf): `coin-lio fast-livo2 r3live lvi-sam coco-lic se3-livom fast-livo ri-lio instant-livo omni-livo r2live clic lviorf sr-livo pa-lvio mvil-fusion mins coin-bievr emv-lio`. Sequence ids are
 the `id` column of [sequences.conf](sequences.conf). An unknown id aborts and prints the known ones.
 
 ## 2.1 Full automation
@@ -437,10 +454,10 @@ own `input` kind.
 | Topic in the common bag | Content | Used by |
 | --- | --- | --- |
 | `/os_cloud_node/points` | original Ouster cloud, organized 128 × 1024 | COIN-LIO, FAST-LIVO2, r3live, FAST-LIVO, RI-LIO (reflectivity → 8 bit in its container), Instant-LIVO, Omni-LIVO, R2LIVE, SR-LIVO, PA-LVIO, MINS, COIN-BIEVR |
-| `/os_cloud_node/imu` | original Ouster IMU, 100 Hz | COIN-LIO, r3live, RI-LIO, R2LIVE, CLIC, COIN-BIEVR |
+| `/os_cloud_node/imu` | original Ouster IMU, 100 Hz | COIN-LIO, r3live, RI-LIO, R2LIVE, CLIC, COIN-BIEVR, EMV-LIO |
 | `/alphasense_driver_ros/imu` | original Alphasense IMU, 200 Hz | FAST-LIVO2, LVI-SAM, Coco-LIC, SE3-LIVOM, FAST-LIVO, Instant-LIVO, Omni-LIVO, lviorf, SR-LIVO, PA-LVIO, mVIL-Fusion, MINS |
-| `/alphasense_driver_ros/cam0/compressed` | original cam0 fisheye, JPEG, 30 Hz | FAST-LIVO2, LVI-SAM, SE3-LIVOM, Instant-LIVO, Omni-LIVO, R2LIVE, CLIC (decoded in its container), lviorf, MINS |
-| `/lvio/points_xyzirt` | **derived**: the Ouster cloud in Velodyne layout (`x y z intensity` f32, `ring` u16, `time` f32 s from scan start), zero returns removed, sorted by time | LVI-SAM, Coco-LIC, SE3-LIVOM, CLIC, lviorf, mVIL-Fusion |
+| `/alphasense_driver_ros/cam0/compressed` | original cam0 fisheye, JPEG, 30 Hz | FAST-LIVO2, LVI-SAM, SE3-LIVOM, Instant-LIVO, Omni-LIVO, R2LIVE, CLIC (decoded in its container), lviorf, MINS, EMV-LIO |
+| `/lvio/points_xyzirt` | **derived**: the Ouster cloud in Velodyne layout (`x y z intensity` f32, `ring` u16, `time` f32 s from scan start), zero returns removed, sorted by time | LVI-SAM, Coco-LIC, SE3-LIVOM, CLIC, lviorf, mVIL-Fusion, EMV-LIO |
 | `/lvio/cam0_rect/compressed` | **derived**: cam0 undistorted to a pinhole camera (720 × 540, fx 272.29, fy 273.70, cx 357.52, cy 255.50, no distortion), JPEG, 30 Hz | r3live, Coco-LIC, FAST-LIVO, SR-LIVO, PA-LVIO, mVIL-Fusion |
 
 The raw Ouster packets and cameras 1, 3 and 4 are dropped. Derived messages keep the header and
@@ -485,6 +502,7 @@ Each `algorithms/<dir>/Dockerfile` is built as `<id>_<distro>`:
 | `mvil-fusion_melodic` | Ubuntu 18.04, ROS Melodic | GTSAM 4.0 PPA, apt Ceres 1.13; fast_gicp built as a static library from the zip the repo ships (its CMake links `build/libfast_gicp.a`; the README does not mention it); LVI-SAM's IMU adapter script (BUNKER: g → m/s²); no source patches |
 | `mins_noetic` | Ubuntu 20.04, ROS Noetic | as its `Dockerfile_noetic_20_04` (`catkin build` of the whole repository; no Ceres, GTSAM or PCL); `desktop-full` for RViz; the benchmark's offline wrapper (`lvio/`: writes the TUM columns of its trajectory file; BUNKER: a temporary bag with the Livox IMU scaled from g); no source patches |
 | `coin-bievr_noetic` | `osrf/ros:noetic-desktop-full` (Ubuntu 20.04, ROS Noetic) | as its `docker/Dockerfile_ros1` and scripts: Ceres 2.2.0 from source, Livox-SDK/SDK2 and both Livox drivers; the fork cloned at the pin instead of `COPY`; root in `/catkin_ws`; no source patches |
+| `emv-lio_melodic` | Ubuntu 18.04, ROS Melodic | as `lviorf_melodic` (GTSAM 4.0 PPA, Ceres 1.14) without GeographicLib and madgwick; message headers generated first; `lvio/emv_lio_boost_timer.cmake` injected after `project(emv_lio)` (Boost `timer`, which GTSAM 4.0 exports and LVI-SAM's CMake requests); LVI-SAM's IMU adapter script (BUNKER: g → m/s²); no source patches |
 
 | Argument or setting | Purpose | Default |
 | --- | --- | --- |
@@ -504,7 +522,7 @@ ONLY_ALGOS="fast-livo2" ONLY_SEQUENCES="stairs" ./steps/3_run_benchmark/run_benc
 For every (sequence, algorithm) pair, `algorithms/<dir>/run.sh` starts the image with the common
 bag mounted read-only and `results/<sequence>/<id>/` mounted as the output:
 
-- **play mode** (COIN-LIO, FAST-LIVO2, r3live, LVI-SAM, FAST-LIVO, RI-LIO, Instant-LIVO, Omni-LIVO, R2LIVE, lviorf, SR-LIVO, PA-LVIO, mVIL-Fusion): `roslaunch` the algorithm, `rosbag record`
+- **play mode** (COIN-LIO, FAST-LIVO2, r3live, LVI-SAM, FAST-LIVO, RI-LIO, Instant-LIVO, Omni-LIVO, R2LIVE, lviorf, SR-LIVO, PA-LVIO, mVIL-Fusion, EMV-LIO): `roslaunch` the algorithm, `rosbag record`
   its output topics, `rosbag play --clock` only the topics it needs, wait 10 s (`LVIO_DRAIN_SECONDS`; PA-LVIO: 60 s), stop the recorder,
   then stop the algorithm with SIGINT, allowing up to 180 s for map saving.
 - **offline mode** (Coco-LIC, SE3-LIVOM, CLIC, MINS, COIN-BIEVR): the algorithm reads the bag file itself and exits when done.
@@ -624,6 +642,7 @@ results/<sequence>/<id>/export/
 | PA-LVIO | its own TUM file `trajectory.csv` (despite the name; the INS pose at every IMU sample), local level frame (z down, heading 0 at initialisation) → Alphasense IMU (BUNKER: Livox IMU rotated into front-right-down), 200 Hz | its own `lvio_map.pcd` (binary_compressed), saved on shutdown with `is_save_pointcloud` (shipped false): the full scans of all marginalised keyframes at their final poses, random 1/10 sample |
 | mVIL-Fusion | its own TUM file `Midend.txt` (the local mapper's LOAM scan-to-map pose, = `/aft_mapped_to_init`; the pose of the scan end, stamped with the scan start), `/world` → LiDAR, 10 Hz | sum of `/velodyne_cloud_registered` (its registered full-resolution scans: the points its elevation ring model keeps). The global node's `Map.pcd` / `Backend.txt` are not exported: written on shutdown, lost when that node crashes |
 | COIN-BIEVR | its own TUM file `trajectory.tum` (`debug.trajectory_path`): the IMU pose at each scan end after registration, `odom` → Ouster IMU (BUNKER: Livox IMU), 10 Hz | COIN-BIEVR saves no map (its voxel map is only published, and offline mode records nothing): reconstructed from the common bag's `/lvio/points_xyzirt` with its LiDAR extrinsic and range limits |
+| EMV-LIO | `/emv_lio/lidar/mapping/odometry`, `odom` → LiDAR, 10 Hz (ikd-Tree scan-to-map, no loop closure) | sum of `/emv_lio/lidar/mapping/cloud_registered` (each deskewed scan, voxel-downsampled at 0.4 m); its `savePCD` cannot work in the ikd-Tree mode (keyframe clouds are never stored) |
 | MINS | its own `trajectory.txt`, first 8 columns (`trajectory_tum.txt`; the rest is covariance): the filter's IMU pose at each new clone (20 Hz on COCO, 7.5 Hz on BUNKER), `global` → Alphasense IMU (BUNKER: Livox IMU) | MINS saves no map (its local map decays after 30 s): reconstructed from the common bag's `/lvio/points_xyzirt`, 1–30 m, its LiDAR extrinsic |
 
 - **Timestamps.** FAST-LIVO2 and r3live stamp `/aft_mapped_to_init` with the publish time
@@ -983,6 +1002,7 @@ the image rate it was designed for. Details and code references: `algorithms/<AL
 | mVIL-Fusion | XYZIRT; its own elevation ring model (`sensor_type` 16 as shipped: the ±15° band, 45 % of the points) and time from the azimuth | Alphasense | cam0 rectified, `PINHOLE` | 30 Hz in (its tracker publishes 10 Hz) |
 | MINS | Ouster cloud, x/y/z only (no deskew; 2 m voxels, 1–30 m, as shipped) | Alphasense | cam0 fisheye (`equidistant`), raw, decoded by its bag reader; mono | 30 Hz (all) |
 | COIN-BIEVR | Ouster, organized (its `ouster` intensity projector; its shipped Newer College config `ncd.yaml`) | Ouster | none (uses LiDAR intensity images) | – |
+| EMV-LIO | XYZIRT (`lidar_type` 3; the raw Ouster cloud's zero returns would reach its LiDAR-depth association unfiltered) | Ouster (its LiDAR–IMU rotation handling needs aligned axes) | cam0 fisheye (`KANNALA_BRANDT`), raw, one camera | 30 Hz (every frame, `freq: 0` as shipped) |
 
 **BUNKER** (`config/bunker/` of each algorithm). The camera is always the D455F colour stream,
 undistorted (SE3-LIVOM: raw, it undistorts the image itself); the IMU is always the Livox Mid-360's own.
@@ -1007,6 +1027,7 @@ undistorted (SE3-LIVOM: raw, it undistorts the image itself); the IMU is always 
 | mVIL-Fusion | XYZIRT; the same ring model (−7..15°, 47 % of the points); its time-from-azimuth model does not fit the Mid-360 | Livox × 9.80665 (LVI-SAM's adapter, no rotation) | D455F rectified, `PINHOLE` | 15 Hz in (its tracker publishes 10 Hz) |
 | MINS | XYZIRT, x/y/z only (no deskew; 2 m voxels, 1–30 m, as shipped) | Livox × 9.80665 (its input adapter writes a temporary bag) | D455F rectified (`radtan`, no distortion); mono | 15 Hz (all) |
 | COIN-BIEVR | Livox CustomMsg (its `spherical` intensity projector; its shipped Mid-360 config, GrandTour's image mask removed) | Livox (g, `imu.normalized: 1`) | none (uses LiDAR intensity images) | – |
+| EMV-LIO | XYZIRT, `N_SCAN` 4, `Horizon_SCAN` 6000 (`lidar_type` 3), `downsampleRate` 2 as shipped (Livox lines 0 and 2) | Livox × 9.80665 (LVI-SAM's adapter, no rotation) | D455F rectified, `PINHOLE`, one camera | 15 Hz (native) |
 
 The extrinsics (Livox IMU ↔ LiDAR from the Mid-360 manual; LiDAR ↔ camera and the camera time
 offset of −0.03 s estimated from the data) are in
@@ -1062,7 +1083,8 @@ results/
     │                  Midend.txt                 mVIL-Fusion's TUM trajectory, local mapping (also Frontend.txt: the VIO)
     │                  Backend.txt, Map.pcd       global node, written on shutdown (missing if that node crashed)
     ├── mins/          trajectory_tum.txt         MINS's trajectory, TUM columns (trajectory.txt: + covariance; no map is saved)
-    └── coin-bievr/    trajectory.tum             COIN-BIEVR's TUM trajectory (no map is saved)
+    ├── coin-bievr/    trajectory.tum             COIN-BIEVR's TUM trajectory (no map is saved)
+    └── emv-lio/       recorded-emv-lio.bag       /emv_lio/lidar/mapping/{odometry,cloud_registered} (no map file is saved)
 ```
 
 Every folder also contains:
