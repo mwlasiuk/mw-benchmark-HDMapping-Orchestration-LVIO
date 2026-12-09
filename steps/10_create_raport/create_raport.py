@@ -12,11 +12,12 @@ highlighted or scored. Files read:
   Step 7  <seq>/evaluation/registration/<id>/registration.json
   Step 8  <seq>/evaluation/maps/<id>/metrics.json, maps/reference/reference.json
   Step 9  <seq>/evaluation/visual/{full,mosaic}/*.png, compare.log
-  and algorithms/<dir>/Dockerfile (source fork and pinned commit).
+  and the source fork and pinned commit from algorithms/<dir>/Dockerfile.
 
-Links are relative to the report, so the results folder can be moved or archived as a whole. The
-small images (Step 5 plots, Step 4 previews) are shown; the Step 9 renders and mosaics (MB to tens
-of MB each) are linked. Standard library only.
+The Markdown is for developers: links to the results files are relative to the report. The images
+it shows (Step 5 plots, Step 4 previews, Step 9 renders; the renders load lazily) are what
+md_to_pdf.py embeds in the self-contained PDF, where links to files become plain text. The Step 9
+mosaics (tens of MB each) are only linked. Standard library only.
 """
 
 import argparse
@@ -47,7 +48,10 @@ GITHUB_URL = re.compile(r'https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?=[
 VIEW_FALLBACK = ['px', 'nx', 'py', 'ny', 'pz', 'nz', 'nx_ny_nz', 'px_ny_nz', 'nx_py_nz', 'px_py_nz',
                  'nx_ny_pz', 'px_ny_pz', 'nx_py_pz', 'px_py_pz']
 GALLERY_COLUMNS = 4
-GALLERY_WIDTH = 240
+GALLERY_WIDTH = 240       # Step 4 previews in the per-sequence gallery [CSS px]
+PREVIEW_WIDTH = 360       # the same preview in each run's section [CSS px]
+RENDER_COLUMNS = 2        # Step 9 renders per row
+RENDER_BACKGROUND = '#c4d4e4'   # behind the Step 9 renders (grayscale + transparency; intensity 0 is white)
 
 
 def log(msg):
@@ -138,6 +142,11 @@ def get(doc, *keys):
 
 def slug(*parts):
     return re.sub(r'[^a-z0-9-]+', '-', '-'.join(parts).lower()).strip('-')
+
+
+def heading(level, title, anchor=None):
+    """A heading with its anchor inside it, so that a page break before the heading keeps both together."""
+    return '#' * level + ' ' + (f'<a id="{anchor}"></a>' if anchor else '') + title
 
 
 # ---------------------------------------------------------------- files
@@ -444,9 +453,8 @@ class Report:
         self.add('# LVIO benchmark report', '',
                  f'Generated {now} by `steps/10_create_raport/create_raport.py` from `{self.results_name()}`. '
                  'Every value below is copied from the files that Steps 3–9 wrote there; each section names '
-                 'its source files. Algorithms are '
-                 'listed in `algorithms.conf` order, sequences in `sequences.conf` order. Links are relative '
-                 'to this file.', '')
+                 'its source files. Algorithms are listed in `algorithms.conf` order, sequences in '
+                 '`sequences.conf` order.', '')
         g = git_info(self.root)
         if g:
             self.add(f'Repository: commit `{g["commit"]}` ({text(g["subject"])}, {g["date"]}) on branch '
@@ -455,7 +463,7 @@ class Report:
                  f'{sum(r.supported for r in self.runs.values())} supported (sequence, algorithm) pairs.', '')
 
     def contents(self):
-        self.add('## Contents', '',
+        self.add(heading(2, 'Contents', 'contents'), '',
                  '- [Algorithms](#algorithms)',
                  '- [Datasets and sequences](#datasets-and-sequences)',
                  '- [Settings recorded in the results](#settings)',
@@ -466,24 +474,23 @@ class Report:
             for seq in (s for s in self.seqs if s.dataset == dataset):
                 runs = ' · '.join(f'[{r.algo.id}](#{r.anchor})' for r in self.seq_runs(seq))
                 self.add(f'  - [{seq.id}](#{slug("seq", seq.id)}): {runs}')
-        self.add('- [Source files](#source-files)', '')
+        if self.unreadable:
+            self.add('- [Files that could not be read](#unreadable)')
+        self.add('')
 
     def algorithms(self):
-        self.add('<a id="algorithms"></a>', '', '## Algorithms', '',
-                 'Source: `algorithms.conf`; fork and pinned commit as written in `algorithms/<dir>/Dockerfile` '
-                 '(`ARG ..._COMMIT`; "none in Dockerfile": the clone has no pinned commit).', '')
+        self.add(heading(2, 'Algorithms', 'algorithms'), '',
+                 'Source: `algorithms.conf`. Fork and commit: the source the algorithm\'s image is built from '
+                 '("not pinned": the fork\'s default branch when the image was built).', '')
         rows = []
         for i, a in enumerate(self.algos, 1):
             fork = f'[{a.fork[0]}]({a.fork[1]})' if a.fork else None
-            commits = ', '.join(f'`{sha}`' for _name, sha in a.commits) or 'none in Dockerfile'
-            files = self.links([(name, a.path / name, False)
-                                for name in ('NOTES.md', 'export.yaml', 'run.sh', 'Dockerfile', 'config')])
-            rows.append((i, a.dir, f'`{a.id}`', a.distro, ', '.join(a.datasets), fork, commits, files))
-        self.add(*table(['#', 'Algorithm', 'Id', 'ROS', 'Datasets', 'Fork', 'Commit', 'Files'], rows,
-                        'rlllllll'))
+            commits = ', '.join(f'`{sha}`' for _name, sha in a.commits) or 'not pinned'
+            rows.append((i, a.dir, f'`{a.id}`', a.distro, ', '.join(a.datasets), fork, commits))
+        self.add(*table(['#', 'Algorithm', 'Id', 'ROS', 'Datasets', 'Fork', 'Commit'], rows, 'rllllll'))
 
     def datasets_section(self):
-        self.add('<a id="datasets-and-sequences"></a>', '', '## Datasets and sequences', '',
+        self.add(heading(2, 'Datasets and sequences', 'datasets-and-sequences'), '',
                  'Source: `sequences.conf`; ground truth from Step 5 (`metrics.json` → `ground_truth`, and '
                  '`ground_truth_tum.txt`: the ground-truth poses at the stamps Step 5 evaluates).', '')
         rows = []
@@ -506,14 +513,12 @@ class Report:
                 refs.append((seq.id, f'`{get(ref, "key", "source")}`', fmt(get(ref, 'key', 'radius_m'), '.1f'),
                              fmt(ref.get('points_in_source'), 'd'), fmt(ref.get('points'), 'd'),
                              fmt(ref.get('removed'), 'd'), vec(ref.get('bbox_min')), vec(ref.get('bbox_max')),
-                             text(ref.get('intensity')),
-                             self.links([('reference.json', ref_dir / 'reference.json', False),
-                                         ('faro.ply', ref_dir / 'faro.ply', True)])))
+                             text(ref.get('intensity'))))
         if refs:
             self.add('Reference maps (Step 8, `evaluation/maps/reference/reference.json`):', '')
             self.add(*table(['Sequence', 'Source', 'Crop radius [m]', 'Points in source', 'Points kept',
-                             'Points removed', 'Bounds min [m]', 'Bounds max [m]', 'Intensity', 'Files'],
-                            refs, 'llrrrrllll'))
+                             'Points removed', 'Bounds min [m]', 'Bounds max [m]', 'Intensity'],
+                            refs, 'llrrrrlll'))
 
     def settings(self):
         values = {}
@@ -554,7 +559,7 @@ class Report:
             if info['views']:
                 note('9', 'Render size, longer side [px]',
                      max(max(int(v) for v in view['render'].split(' × ')) for view in info['views']), 'compare.log')
-        self.add('<a id="settings"></a>', '', '## Settings recorded in the results', '',
+        self.add(heading(2, 'Settings recorded in the results', 'settings'), '',
                  'Every distinct value found in the results files (several values: the runs differ).', '')
         rows = [(f'Step {step}', name, ', '.join(f'`{v}`' for v in sorted(vals)), f'`{source}`')
                 for (step, name, source), vals in sorted(values.items(), key=lambda kv: int(kv[0][0]))]
@@ -573,29 +578,26 @@ class Report:
         return table(headers, rows)
 
     def status(self):
-        self.add('<a id="status"></a>', '', '## Run and export status', '')
-        self.add('### Step 3 runs', '',
+        self.add(heading(2, 'Run and export status', 'status'), '')
+        self.add('#### Step 3 runs', '',
                  'Last row per run in `run_summary.csv`: status and wall time [s].', '')
         self.add(*self.matrix_table(
             lambda r: f'{r.run_row["status"]} ({r.run_row["seconds"]} s)' if r.run_row else None))
-        self.add('### Step 4 exports', '', 'Last row per run in `export_summary.csv`: status and time [s].', '')
+        self.add('#### Step 4 exports', '', 'Last row per run in `export_summary.csv`: status and time [s].', '')
         self.add(*self.matrix_table(
             lambda r: (f'{r.export_row["status"]} ({r.export_row["seconds"]} s)' if r.export_row else
                        ('ok' if r.export is not None else None))))
         problems = [r for r in self.runs.values()
                     if r.supported and (r.run_status() != 'ok' or r.export_status() not in ('ok', 'n/a'))]
         if problems:
-            self.add('### Runs without an export', '')
-            rows = []
-            for r in problems:
-                logs = self.links([(name, r.dir / 'logs' / name, False)
-                                   for name in ('launch.log', 'play.log', 'record.log', 'export.log')])
-                rows.append((f'[{r.seq.id} / {r.algo.id}](#{r.anchor})', r.run_status(),
-                             fmt(get(r.run_row, 'seconds'), ''), r.export_status(), logs))
-            self.add(*table(['Run', 'Step 3', 'Step 3 [s]', 'Step 4', 'Logs'], rows, 'llrll'))
+            self.add('#### Runs without an export', '',
+                     'The log lines of each are in its run section.', '')
+            rows = [(f'[{r.seq.id} / {r.algo.id}](#{r.anchor})', r.run_status(), fmt(get(r.run_row, 'seconds'), ''),
+                     r.export_status()) for r in problems]
+            self.add(*table(['Run', 'Step 3', 'Step 3 [s]', 'Step 4'], rows, 'llrl'))
 
     def across(self):
-        self.add('<a id="across"></a>', '', '## Results across sequences', '',
+        self.add(heading(2, 'Results across sequences', 'across'), '',
                  'One value per (algorithm, sequence); the cell names the reason when there is none. Sources: '
                  'Step 5 `metrics.json`, Step 6 `overlap/<id>.json`, Step 4 `export.json`.', '')
         tables = [
@@ -617,7 +619,7 @@ class Report:
             ('Map kind (Step 4)', lambda r: get(r.export, 'map', 'kind')),
         ]
         for title, value_of in tables:
-            self.add(f'### {title}', '')
+            self.add(f'#### {title}', '')
             self.add(*self.matrix_table(value_of))
 
     def sequence(self, seq):
@@ -625,15 +627,14 @@ class Report:
         ev = self.results / seq.id / 'evaluation'
         unsupported = [a.id for a in self.algos if not self.runs[(seq.id, a.id)].supported]
         g = self.gt(seq)
-        self.add(f'<a id="{slug("seq", seq.id)}"></a>', '', f'### {seq.id}', '')
+        self.add(heading(3, seq.id, slug('seq', seq.id)), '')
         facts = [('Dataset', seq.dataset), ('Original bag', f'`{seq.bag}`'),
                  ('Ground truth file', f'`{g["file"]}`' if g.get('file') else None),
                  ('Ground-truth poses (file / Step 5 stamps)',
                   f'{fmt(g.get("raw_poses"), "d") or NONE} / {fmt(g.get("tum_poses"), "d") or NONE}'),
                  ('Ground-truth duration [s] / path length [m]',
                   f'{fmt(g.get("duration_s")) or NONE} / {fmt(g.get("length_m")) or NONE}'),
-                 ('Not supported (algorithms.conf)', ', '.join(f'`{a}`' for a in unsupported) or None),
-                 ('Evaluation folder', self.link(f'{seq.id}/evaluation/', ev))]
+                 ('Not supported (algorithms.conf)', ', '.join(f'`{a}`' for a in unsupported) or None)]
         self.add(*kv_table(facts))
 
         self.add(f'#### {seq.id}: status per step', '')
@@ -659,8 +660,9 @@ class Report:
         previews = [(r, p) for r, p in previews if p.is_file()]
         if previews:
             self.add(f'#### {seq.id}: map and trajectory previews (Step 4)', '',
-                     'Each run in its own world frame (`<id>_preview.png`). Click an image for full size.', '')
-            self.add('<table>')
+                     'Top (world x, y) and side (world x, z) view of each map with its trajectory, each run in '
+                     'its own world frame (`export/<id>_preview.png`).', '')
+            self.add('<table class="gallery">')
             for i in range(0, len(previews), GALLERY_COLUMNS):
                 self.add('<tr>')
                 for r, p in previews[i:i + GALLERY_COLUMNS]:
@@ -794,13 +796,14 @@ class Report:
     def visual(self, seq, visual):
         info, views = self.visual_views(seq)
         full, mosaic = visual / 'full', visual / 'mosaic'
-        self.add(f'#### {seq.id}: visual comparison (Step 9)', '',
-                 'Renders of the reference map and every registered map from the same orthographic views '
-                 '(`evaluation/visual/`). The images are linked, not shown (MB to tens of MB each).', '')
+        self.add(heading(4, f'{seq.id}: visual comparison (Step 9)', slug('vis', seq.id)), '',
+                 'Renders of the reference map and every registered map (Step 7, ground-truth frame) from the same '
+                 'orthographic views (`evaluation/visual/`), one section per view below. The renders are grayscale '
+                 f'with transparency; they are shown on blue-grey (`{RENDER_BACKGROUND}`, the pixels without points), '
+                 'so that points drawn white (intensity 0) stay visible.', '')
         self.add(*kv_table([('Renderer', f'cloud_visual_compare `{info["commit"]}`' if info['commit'] else None),
                             ('OpenCL device', text(info['device'])),
-                            ('Log', self.link('compare.log', visual / 'compare.log')),
-                            ('Tiles (mosaic parts)', self.link('tile/', visual / 'tile'))]))
+                            ('Log', self.link('compare.log', visual / 'compare.log'))]))
         by_view = {v['view']: v for v in info['views']}
         rows = []
         for view in views:
@@ -810,7 +813,8 @@ class Report:
             rows.append((f'`{view}`', v.get('render'), v.get('extent'), v.get('m_per_px'), v.get('tiles'),
                          f'{dims[0]} × {dims[1]}' if dims else v.get('mosaic'),
                          self.link(f'{view}.png', path, True) or f'no file `mosaic/{view}.png`'))
-        self.add('Views and mosaics (reference and maps side by side, one image per view):', '')
+        self.add('Views (from `compare.log`) and the mosaic files (reference and maps side by side, one per '
+                 'view; not part of this report):', '')
         self.add(*table(['View', 'Render [px]', 'Extent [m]', 'm/px', 'Mosaic tiles', 'Mosaic [px]', 'Mosaic file'],
                         rows, 'lllrlll'))
         if info['clouds']:
@@ -819,24 +823,31 @@ class Report:
             self.add('Clouds rendered (`compare.log`):', '')
             self.add(*table(['Cloud', 'Points', 'Bounds min [m]', 'Bounds max [m]', 'Intensity range'], rows, 'lrlll'))
         names = ['reference'] + [r.algo.id for r in self.seq_runs(seq)]
-        rows = []
-        for name in names:
-            cells = [self.link('png', full / f'{name}_{view}.png') for view in views]
-            if any(cells):
-                rows.append([f'`{name}`'] + cells)
-        if rows:
-            self.add('Full renders (`full/<cloud>_<view>.png`):', '')
-            self.add(*table(['Cloud'] + [f'`{v}`' for v in views], rows, 'l' + 'l' * len(views)))
+        for view in views:
+            renders = [(name, full / f'{name}_{view}.png') for name in names]
+            renders = [(name, path) for name, path in renders if path.is_file()]
+            if not renders:
+                continue
+            v = by_view.get(view, {})
+            facts = ', '.join(f for f in (f'{v["extent"]} m' if v.get('extent') else None,
+                                          f'{v["m_per_px"]} m/px in `full/`' if v.get('m_per_px') else None) if f)
+            self.add(heading(5, f'{seq.id}: view `{view}`', slug('vis', seq.id, view)), '',
+                     f'`full/<cloud>_{view}.png`' + (f', {facts}' if facts else '') + '. Missing: '
+                     + (', '.join(f'`{n}`' for n in names if n not in dict(renders)) or 'none') + '.', '')
+            self.add('<table class="renders">')
+            for i in range(0, len(renders), RENDER_COLUMNS):
+                self.add('<tr>')
+                for name, path in renders[i:i + RENDER_COLUMNS]:
+                    src = self.rel(path)
+                    self.add(f'<td><code>{name}</code><br><a href="{src}"><img src="{src}" alt="{name} {view}" '
+                             f'loading="lazy" style="width: 100%; background: {RENDER_BACKGROUND}"></a></td>')
+                self.add('</tr>')
+            self.add('</table>', '')
 
     def run_details(self, r):
         a, seq = r.algo, r.seq
-        self.add(f'<a id="{r.anchor}"></a>', '', f'##### {seq.id} / {a.id}', '')
+        self.add(heading(5, f'{seq.id} / {a.id}', r.anchor), '')
         logs = r.dir / 'logs'
-        contents = None
-        if r.dir.is_dir():
-            entries = sorted(r.dir.iterdir(), key=lambda p: p.name)
-            contents = ', '.join(f'`{p.name}{"/" if p.is_dir() else ""}` ({size_text(path_size(p))})'
-                                 for p in entries)
         self.add(*kv_table([
             ('Algorithm', f'{a.dir} (`{a.id}`), ROS {a.distro}'),
             ('Step 3 run', f'{r.run_status()}' + (f', {r.run_row["seconds"]} s, finished {r.run_row["finished_at"]}'
@@ -844,14 +855,13 @@ class Report:
             ('Rows in run_summary.csv', str(r.run_rows) if r.run_rows else None),
             ('Step 4 export', r.export_status() + (f', {r.export_row["seconds"]} s, finished '
                                                    f'{r.export_row["finished_at"]}' if r.export_row else '')),
-            ('Run folder', self.link(f'{seq.id}/{a.id}/', r.dir)),
-            ('Run folder contents', contents),
-            ('Config used', self.link('config/', r.dir / 'config')),
-            ('Logs', self.links([(name, logs / name, False) for name in
-                                 ('launch.log', 'play.log', 'record.log', 'recorded_topics.txt', 'export.log')]
-                                + [('ros/', logs / 'ros', False)])),
-            ('Algorithm notes', self.link(f'algorithms/{a.dir}/NOTES.md', a.path / 'NOTES.md')),
         ]))
+        preview = r.export_dir / f'{a.id}_preview.png'
+        if r.export is not None and preview.is_file():
+            src = self.rel(preview)
+            self.add(f'Map and trajectory preview (`export/{preview.name}`):', '',
+                     f'<a href="{src}"><img class="run-preview" src="{src}" alt="{seq.id} {a.id} preview" '
+                     f'width="{PREVIEW_WIDTH}"></a>', '')
 
         topics = []
         try:
@@ -890,11 +900,10 @@ class Report:
         if r.maps is not None and r.maps.get('status') != 'n/a':
             self.run_maps(r)
         full = self.results / seq.id / 'evaluation' / 'visual' / 'full'
-        if full.is_dir():
-            renders = self.links([(f'`{view}`', full / f'{a.id}_{view}.png', False)
-                                  for view in self.visual_views(seq)[1]])
-            if renders:
-                self.add(f'**Step 9 renders** (`full/{a.id}_<view>.png`): {renders}', '')
+        views = [v for v in self.visual_views(seq)[1] if (full / f'{a.id}_{v}.png').is_file()]
+        if views:
+            self.add(f'**Step 9 renders**: ' + ' · '.join(f'[`{v}`](#{slug("vis", seq.id, v)})' for v in views)
+                     + f' (in [{seq.id}: visual comparison](#{slug("vis", seq.id)}))', '')
 
     def run_export(self, r):
         e, d = r.export, r.export_dir
@@ -930,7 +939,6 @@ class Report:
              if m.get('bbox_min') else None),
             ('Map notes', joined(m.get('notes'))),
             ('Warnings', joined(e.get('warnings'))),
-            ('Preview', self.link(files.get('preview', ''), d / files['preview'], True) if files.get('preview') else None),
         ]))
         extras = e.get('extra_trajectories') or {}
         if extras:
@@ -960,7 +968,6 @@ class Report:
         self.add(*kv_table([
             ('Status', 'ok'),
             ('Evaluated trajectory', f'`{get(t, "inputs", "trajectory")}`' if get(t, 'inputs', 'trajectory') else None),
-            ('Export spec', f'`{get(t, "inputs", "spec")}`' if get(t, 'inputs', 'spec') else None),
             ('Ground truth', f'`{get(t, "ground_truth", "file")}`, {get(t, "ground_truth", "poses")} poses at the '
                              f'evaluated stamps ({get(t, "ground_truth", "raw_poses")} in the file), calibration '
                              f'`{get(t, "ground_truth", "calibration")}`' if get(t, 'ground_truth', 'file') else None),
@@ -997,9 +1004,7 @@ class Report:
         g, d = r.reg, r.reg_dir
         files = self.links([('registration.json', d / 'registration.json', False),
                             ('registration.log', d / 'registration.log', False),
-                            ('registered.laz', d / 'registered.laz', True), ('session/', d / 'session', False),
-                            ('sanity_check_src.txt', d / 'sanity_check_src.txt', False),
-                            ('sanity_check_trg.txt', d / 'sanity_check_trg.txt', False)])
+                            ('registered.laz', d / 'registered.laz', True)])
         self.add(f'**Step 7 registration** ({files}):', '')
         s, f, v = g.get('session') or {}, g.get('fit') or {}, g.get('vs_step5_alignment') or {}
         tr = get(g, 'transform', 'matrix')
@@ -1065,18 +1070,9 @@ class Report:
                                f'{get(m, "backend", "seconds")} s' if m.get('backend') else None),
         ]))
 
-    def source_files(self):
-        self.add('<a id="source-files"></a>', '', '## Source files', '')
-        items = [('run_summary.csv', self.results / 'run_summary.csv', 'Step 3, one row per run'),
-                 ('export_summary.csv', self.results / 'export_summary.csv', 'Step 4, one row per export')]
-        for name in ('trajectory', 'overlap', 'registration', 'map'):
-            for ext in ('md', 'csv', 'tex'):
-                items.append((f'evaluation/{name}_summary.{ext}',
-                              self.results / 'evaluation' / f'{name}_summary.{ext}', 'Steps 5–8 summaries'))
-        rows = [(self.link(label, path), note) for label, path, note in items if path.exists()]
-        self.add(*table(['File', 'Content'], rows, 'll'))
+    def unreadable_files(self):
         if self.unreadable:
-            self.add('### Files that could not be read', '')
+            self.add(heading(2, 'Files that could not be read', 'unreadable'), '')
             self.add(*table(['File', 'Error'], [(f'`{self.rel(p)}`', text(e)) for p, e in self.unreadable], 'll'))
 
     def build(self):
@@ -1088,11 +1084,11 @@ class Report:
         self.status()
         self.across()
         for dataset in self.datasets:
-            self.add(f'<a id="{slug("dataset", dataset)}"></a>', '', f'## {dataset}', '')
+            self.add(heading(2, dataset, slug('dataset', dataset)), '')
             for seq in (s for s in self.seqs if s.dataset == dataset):
                 log(f'{seq.id} ({dataset})')
                 self.sequence(seq)
-        self.source_files()
+        self.unreadable_files()
         return '\n'.join(self.lines).rstrip() + '\n'
 
 

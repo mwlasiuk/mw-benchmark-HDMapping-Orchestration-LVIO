@@ -200,7 +200,8 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 > against the ground truth (APE/RPE with evo, coverage). On BUNKER they also register the maps to the
 > ground-truth frame with HDMapping, compare them with the FARO map (Chamfer, Hausdorff, precision,
 > recall, F-score) and render both side by side, as LIO Steps 7–9. Step 10 collects every result in
-> `results/RAPORT.md`. Parameter tuning is still open.
+> `results/RAPORT.pdf`, a self-contained report (its Markdown source `results/RAPORT.md` is kept for
+> development). Parameter tuning is still open.
 
 ## Contents
 
@@ -268,9 +269,12 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 │   ├── 9_compare_maps/             # Step 9: renders of the reference and the maps (as LIO Step 9)
 │   │   ├── compare_maps.sh
 │   │   └── Dockerfile              #   helper image lvio-compare (cloud_visual_compare, OpenCL)
-│   └── 10_create_raport/           # Step 10: results/RAPORT.md, every result in one report (data only)
+│   └── 10_create_raport/           # Step 10: results/RAPORT.pdf (and .md), every result in one report
 │       ├── create_raport.sh
-│       └── create_raport.py        #   host python3, standard library only
+│       ├── create_raport.py        #   RAPORT.md; host python3, standard library only
+│       ├── md_to_pdf.py            #   RAPORT.md -> self-contained RAPORT.pdf (in lvio-raport)
+│       ├── pdf.css                 #   page layout of the PDF
+│       └── Dockerfile              #   helper image lvio-raport (pandoc, WeasyPrint)
 ├── common/                         # generic Docker / ROS 1 session used by every run.sh
 │   └── lvio_py/                    #   Python shared by Steps 4-8 (TUM files, poses, results layout)
 ├── algorithms/<ALGORITHM>/
@@ -362,9 +366,9 @@ run it yourself when you run the steps one by one. It honours `ONLY_SEQUENCES` a
 
 [clean.sh](clean.sh) removes what the steps produced:
 - this benchmark's Docker images: `lvio-prepare`, `lvio-eval`, `lvio-registration`, `lvio-maps`,
-  `lvio-compare` and the `<id>_<distro>` image of every algorithms.conf row, no others;
+  `lvio-compare`, `lvio-raport` and the `<id>_<distro>` image of every algorithms.conf row, no others;
 - the common bags of Step 1 (`datasets/<dataset>/common-ros1/`: about 59 GB for COCO, 5 GB for BUNKER);
-- the results of Steps 3 to 10 (everything in `results/`, including `RAPORT.md`).
+- the results of Steps 3 to 10 (everything in `results/`, including `RAPORT.md` and `RAPORT.pdf`).
 
 It keeps:
 - the original bags, `cam_calibration/` and `ground_truth/`;
@@ -395,6 +399,7 @@ chmod +x start_benchmark.sh validate.sh clean.sh algos_lib.sh common/*.sh \
     steps/8_evaluate_maps/evaluate_maps.sh steps/8_evaluate_maps/evaluate_maps.py \
     steps/9_compare_maps/compare_maps.sh \
     steps/10_create_raport/create_raport.sh steps/10_create_raport/create_raport.py \
+    steps/10_create_raport/md_to_pdf.py \
     algorithms/*/run.sh algorithms/LVI-SAM/lvio/lvio_imu_virtual_frame.py \
     algorithms/lviorf/lvio/lvio_imu_virtual_frame.py algorithms/SR-LIVO/lvio/lvio_imu_virtual_frame.py \
     algorithms/PA-LVIO/lvio/lvio_imu_virtual_frame.py algorithms/mVIL-Fusion/lvio/lvio_imu_virtual_frame.py \
@@ -433,8 +438,8 @@ Step 1 always keeps existing common bags, and Step 4 existing exports. Use the s
 directly to rebuild them. Steps 5-9 always recompute: seconds for Steps 5-7, about a minute per
 sequence for Steps 8 and 9. The first run of Steps 7-9 builds their images (HDMapping about 6 min,
 the others 1-2 min). Steps 4-10 also run when some Step 3 runs failed (they skip those and list
-them as missing), but not after Ctrl-C. Step 10 always writes `results/RAPORT.md` for every
-algorithm and sequence.
+them as missing), but not after Ctrl-C. Step 10 always writes `results/RAPORT.md` and
+`results/RAPORT.pdf` for every algorithm and sequence.
 
 ## Step 1 Prepare the common bags
 
@@ -1008,35 +1013,57 @@ results/<sequence>/evaluation/visual/      (replaced on every run; about 1.7 GB 
 
 ```shell
 ./steps/10_create_raport/create_raport.sh
+./steps/10_create_raport/create_raport.sh --no-pdf
 ```
 
-Writes `results/RAPORT.md`: one Markdown file with every result of Steps 3–9, for every algorithm,
-dataset and sequence. It holds data only: values are copied from the files the steps wrote, in
-`algorithms.conf` and `sequences.conf` order, with no ranking, highlighting or scoring. It runs on
-the host (`python3`, standard library only) and takes about a second.
+Writes the report of every result of Steps 3–9, for every algorithm, dataset and sequence, in two
+forms:
+- `results/RAPORT.pdf`: what the end user gets. It is self-contained: every image is embedded and
+  it links to no file, only within itself (contents with page numbers, PDF bookmarks).
+- `results/RAPORT.md`: its source, for development. Its links and images point to the files in
+  `results/` (relative paths), so it opens in place.
+
+It holds data only: values are copied from the files the steps wrote, in `algorithms.conf` and
+`sequences.conf` order, with no ranking, highlighting or scoring.
+
+The script works in two parts:
+1. `create_raport.py` writes `RAPORT.md` on the host (`python3`, standard library only; about a second).
+2. `md_to_pdf.py` runs in the helper image `lvio-raport` (Ubuntu 24.04 with pandoc, WeasyPrint and
+   Pillow; about 900 MB, built on the first run in about a minute). It writes `RAPORT.pdf`:
+   - pandoc converts the Markdown to HTML;
+   - links to files are replaced by their text;
+   - every image is downscaled to the size the page needs (Step 9 renders to 1600 px), flattened and
+     embedded as JPEG or PNG;
+   - WeasyPrint lays it out with `pdf.css` (A4 landscape, page X of Y, running header).
+
+   For all results it takes about 35 s and gives about 330 pages, 35 MB.
 
 | Section | Content | Read from |
 | --- | --- | --- |
-| Algorithms | id, ROS distro, datasets, fork and pinned commit, links to `NOTES.md`, `export.yaml`, `run.sh`, `Dockerfile`, `config/` | `algorithms.conf`, `algorithms/<dir>/Dockerfile` (`ARG ..._COMMIT`) |
+| Algorithms | id, ROS distro, datasets, fork and pinned commit | `algorithms.conf`, `algorithms/<dir>/Dockerfile` (`ARG ..._COMMIT`) |
 | Datasets and sequences | original bag, ground-truth file, poses, duration and path length; the reference map (crop, points, bounds) | `sequences.conf`, Step 5 `metrics.json` and `ground_truth_tum.txt`, Step 8 `reference.json` |
 | Settings | every distinct setting recorded in the results (voxel sizes, RPE segment, time-shift sweep, registration tool and commit, metric thresholds, renderer and OpenCL device) | the per-run JSON files, `compare.log` |
-| Run and export status | Step 3 and Step 4 status and time per run; the runs without an export, with links to their logs | `run_summary.csv`, `export_summary.csv` (last row per run) |
+| Run and export status | Step 3 and Step 4 status and time per run; the runs without an export | `run_summary.csv`, `export_summary.csv` (last row per run) |
 | Results across sequences | algorithms × sequences: APE, RPE, coverage, time shift, trajectory length / duration / rate, map points and kind | Steps 4-6 |
-| One section per sequence, grouped by dataset | status per step; the Step 5 plots (shown); the Step 4 previews (thumbnails); export, APE/RPE statistics (RMSE, mean, median, std, min, max), time shift, coverage; on BUNKER the registration, map metrics and the Step 9 views, mosaics, cloud statistics and render links | Steps 3-9 |
-| One subsection per run | run folder contents and sizes, logs, recorded topics; for a failed run the lines of `launch.log` that name an error, for a failed export the end of `export.log`; every field of `export.json`, `metrics.json`, `overlap/<id>.json`, `registration.json` (transform, fit) and the Step 8 metrics; links to each file and render | Steps 3-9 |
+| One section per sequence, grouped by dataset | status per step; the Step 5 plots; the Step 4 previews; export, APE/RPE statistics (RMSE, mean, median, std, min, max), time shift, coverage; on BUNKER the registration, map metrics, the Step 9 views and cloud statistics, and one page of renders per view (reference and every map) | Steps 3-9 |
+| One subsection per run | Step 3 and Step 4 status, the Step 4 preview, recorded topics; for a failed run the lines of `launch.log` that name an error, for a failed export the end of `export.log`; every field of `export.json`, `metrics.json`, `overlap/<id>.json`, `registration.json` (transform, fit) and the Step 8 metrics | Steps 3-9 |
 
-- Links are relative to `results/`, so the folder can be moved or archived with the report.
-- The Step 5 plots and Step 4 previews are shown. The Step 9 renders (a few MB each) and mosaics
-  (tens of MB, up to about 50000 px a side) are only linked, with their size.
+- The Step 9 renders are grayscale with transparency. They are shown on blue-grey, so that maps
+  without intensity (drawn white, such as r3live) stay visible.
+- The Step 9 mosaics (tens of MB, up to about 50000 px a side) are not part of the report; the
+  Markdown links them, with their size.
 - A run without a value names the reason in the table cell (`n/a`, `run failed`, `export failed`,
   `not run`).
-- It always covers every algorithm and sequence (`ONLY_ALGOS` / `ONLY_SEQUENCES` are ignored) and
-  exits non-zero if a results file cannot be parsed (the file is listed at the end of the report).
+- It always covers every algorithm and sequence (`ONLY_ALGOS` / `ONLY_SEQUENCES` are ignored).
+- It exits non-zero in two cases:
+  - a results file cannot be parsed (the file is listed at the end of the report);
+  - an image cannot be embedded in the PDF (the PDF shows a note in its place).
 
 | Argument | Purpose | Default |
 | --- | --- | --- |
-| `--results-dir DIR` | results of Steps 3-9 | `results` |
-| `--output FILE` | the report | `<results-dir>/RAPORT.md` |
+| `--results-dir DIR` | results of Steps 3-9; the report is written there | `results` |
+| `--no-pdf` | write only `RAPORT.md` (no Docker) | off |
+| `--jobs N` | processes that downscale the PDF images | all CPUs |
 
 # 3. Algorithms and their inputs
 
@@ -1107,7 +1134,8 @@ The IMU–IMU rotation was checked against the bag data (within 1°).
 
 ```text
 results/
-├── RAPORT.md                                     Step 10: every result below in one report
+├── RAPORT.pdf                                     Step 10: every result below in one self-contained report
+├── RAPORT.md                                     Step 10: its Markdown source (links to the files below)
 ├── run_summary.csv                               Step 3: one line per run
 ├── export_summary.csv                            Step 4: one line per export
 ├── evaluation/                                   Steps 5-8: trajectory_summary.*, overlap_summary.*,

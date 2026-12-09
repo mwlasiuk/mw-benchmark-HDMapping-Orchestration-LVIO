@@ -3,7 +3,7 @@
 # run algorithms, export trajectories (TUM) and maps (PLY), evaluate the trajectories against the
 # ground truth (evo) and their coverage of it, register the maps to the ground-truth frame (HDMapping),
 # evaluate them against the reference map, render the visual comparison (as LIO Steps 7-9) and
-# write the report results/RAPORT.md.
+# write the report results/RAPORT.pdf (and RAPORT.md).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -28,7 +28,8 @@ Usage: $0 [--force] [--no-rviz] [--rate RATE] [--bucket-size METERS] [--voxel-si
   Step 8  steps/8_evaluate_maps/evaluate_maps.sh    (maps against the reference map;
                                                      --voxel-size/--threshold are passed here)
   Step 9  steps/9_compare_maps/compare_maps.sh      (renders of the reference and the maps; OpenCL auto)
-  Step 10 steps/10_create_raport/create_raport.sh   (results/RAPORT.md: every result, data only;
+  Step 10 steps/10_create_raport/create_raport.sh   (results/RAPORT.md and the self-contained
+                                                     results/RAPORT.pdf: every result, data only;
                                                      always covers every algorithm and sequence)
 
 Steps 7-9 run on datasets with a ground-truth session and a reference map (BUNKER, the default
@@ -108,5 +109,5 @@ if [ "$failed" -ne 0 ]; then
     echo "Finished with failures: $failures" >&2
     exit 1
 fi
-echo "Results: results/RAPORT.md, results/evaluation/{trajectory,overlap,registration,map}_summary.md," \
+echo "Results: results/RAPORT.pdf, results/RAPORT.md, results/evaluation/{trajectory,overlap,registration,map}_summary.md," \
      "results/<sequence>/evaluation/visual/mosaic/"
