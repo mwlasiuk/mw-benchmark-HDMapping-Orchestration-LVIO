@@ -1,8 +1,9 @@
 #!/bin/bash
-# Runs validate.sh, then Steps 1-9 in order (see README.md): prepare common bags, build images,
+# Runs validate.sh, then Steps 1-10 in order (see README.md): prepare common bags, build images,
 # run algorithms, export trajectories (TUM) and maps (PLY), evaluate the trajectories against the
 # ground truth (evo) and their coverage of it, register the maps to the ground-truth frame (HDMapping),
-# evaluate them against the reference map and render the visual comparison (as LIO Steps 7-9).
+# evaluate them against the reference map, render the visual comparison (as LIO Steps 7-9) and
+# write the report results/RAPORT.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -27,6 +28,8 @@ Usage: $0 [--force] [--no-rviz] [--rate RATE] [--bucket-size METERS] [--voxel-si
   Step 8  steps/8_evaluate_maps/evaluate_maps.sh    (maps against the reference map;
                                                      --voxel-size/--threshold are passed here)
   Step 9  steps/9_compare_maps/compare_maps.sh      (renders of the reference and the maps; OpenCL auto)
+  Step 10 steps/10_create_raport/create_raport.sh   (results/RAPORT.md: every result, data only;
+                                                     always covers every algorithm and sequence)
 
 Steps 7-9 run on datasets with a ground-truth session and a reference map (BUNKER, the default
 dataset); the others are listed as n/a. RViz is shown for every run by default (X session needed);
@@ -73,7 +76,7 @@ step3_status=0
 if [ "$step3_status" -eq 130 ]; then
     exit 130  # Ctrl-C: stop here
 fi
-# A failed run is skipped by Steps 4-9 (listed as missing); the other runs go on.
+# A failed run is skipped by Steps 4-10 (listed as missing); the other runs go on.
 declare -A status
 run_step() {   # run_step <number> <title> <script> [args...]
     local number="$1" title="$2"
@@ -91,10 +94,11 @@ run_step 6 "ground-truth coverage" "$ROOT/steps/6_overlap/overlap.sh"
 run_step 7 "register maps to the ground-truth frame" "$ROOT/steps/7_register_maps/register_maps.sh" "${STEP7_ARGS[@]}"
 run_step 8 "evaluate maps against the reference map" "$ROOT/steps/8_evaluate_maps/evaluate_maps.sh" "${STEP8_ARGS[@]}"
 run_step 9 "render the visual comparison" "$ROOT/steps/9_compare_maps/compare_maps.sh"
+run_step 10 "write the report" "$ROOT/steps/10_create_raport/create_raport.sh"
 
 failures="Step 3 exit $step3_status"
 failed=$((step3_status != 0))
-for number in 4 5 6 7 8 9; do
+for number in 4 5 6 7 8 9 10; do
     failures+=", Step $number exit ${status[$number]}"
     if [ "${status[$number]}" -ne 0 ]; then
         failed=1
@@ -104,5 +108,5 @@ if [ "$failed" -ne 0 ]; then
     echo "Finished with failures: $failures" >&2
     exit 1
 fi
-echo "Results: results/evaluation/{trajectory,overlap,registration,map}_summary.md," \
+echo "Results: results/RAPORT.md, results/evaluation/{trajectory,overlap,registration,map}_summary.md," \
      "results/<sequence>/evaluation/visual/mosaic/"

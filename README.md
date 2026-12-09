@@ -199,7 +199,8 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 > Steps 4–9 export every successful run (TUM trajectory, PLY map) and evaluate the trajectories
 > against the ground truth (APE/RPE with evo, coverage). On BUNKER they also register the maps to the
 > ground-truth frame with HDMapping, compare them with the FARO map (Chamfer, Hausdorff, precision,
-> recall, F-score) and render both side by side, as LIO Steps 7–9. Parameter tuning is still open.
+> recall, F-score) and render both side by side, as LIO Steps 7–9. Step 10 collects every result in
+> `results/RAPORT.md`. Parameter tuning is still open.
 
 ## Contents
 
@@ -218,6 +219,7 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
   - [Step 7 Register the maps to the ground-truth frame](#step-7-register-the-maps-to-the-ground-truth-frame)
   - [Step 8 Evaluate the maps against the reference](#step-8-evaluate-the-maps-against-the-reference)
   - [Step 9 Visual comparison](#step-9-visual-comparison)
+  - [Step 10 Create the report](#step-10-create-the-report)
 - [3. Algorithms and their inputs](#3-algorithms-and-their-inputs)
 - [4. Results](#4-results)
 - [5. Adding an algorithm](#5-adding-an-algorithm)
@@ -230,7 +232,7 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 ├── algorithms.conf                 # algorithms: distro | dir | id | input | datasets
 ├── sequences.conf                  # sequences: id | dataset | original bag
 ├── algos_lib.sh                    # readers for both .conf files (ONLY_ALGOS / ONLY_SEQUENCES)
-├── start_benchmark.sh              # validate.sh, then Steps 1-9 in one go
+├── start_benchmark.sh              # validate.sh, then Steps 1-10 in one go
 ├── validate.sh                     # checks Docker and the datasets (read-only)
 ├── clean.sh                        # removes the outputs of all steps (asks first)
 ├── steps/
@@ -263,9 +265,12 @@ image, and collects their trajectories and maps. It is the LVIO counterpart of
 │   │   ├── evaluate_maps.sh
 │   │   ├── evaluate_maps.py
 │   │   └── Dockerfile              #   helper image lvio-maps (point_clouds_evaluation, open3d)
-│   └── 9_compare_maps/             # Step 9: renders of the reference and the maps (as LIO Step 9)
-│       ├── compare_maps.sh
-│       └── Dockerfile              #   helper image lvio-compare (cloud_visual_compare, OpenCL)
+│   ├── 9_compare_maps/             # Step 9: renders of the reference and the maps (as LIO Step 9)
+│   │   ├── compare_maps.sh
+│   │   └── Dockerfile              #   helper image lvio-compare (cloud_visual_compare, OpenCL)
+│   └── 10_create_raport/           # Step 10: results/RAPORT.md, every result in one report (data only)
+│       ├── create_raport.sh
+│       └── create_raport.py        #   host python3, standard library only
 ├── common/                         # generic Docker / ROS 1 session used by every run.sh
 │   └── lvio_py/                    #   Python shared by Steps 4-8 (TUM files, poses, results layout)
 ├── algorithms/<ALGORITHM>/
@@ -359,7 +364,7 @@ run it yourself when you run the steps one by one. It honours `ONLY_SEQUENCES` a
 - this benchmark's Docker images: `lvio-prepare`, `lvio-eval`, `lvio-registration`, `lvio-maps`,
   `lvio-compare` and the `<id>_<distro>` image of every algorithms.conf row, no others;
 - the common bags of Step 1 (`datasets/<dataset>/common-ros1/`: about 59 GB for COCO, 5 GB for BUNKER);
-- the results of Steps 3 to 9 (everything in `results/`).
+- the results of Steps 3 to 10 (everything in `results/`, including `RAPORT.md`).
 
 It keeps:
 - the original bags, `cam_calibration/` and `ground_truth/`;
@@ -389,6 +394,7 @@ chmod +x start_benchmark.sh validate.sh clean.sh algos_lib.sh common/*.sh \
     steps/7_register_maps/register_maps.sh steps/7_register_maps/register_maps.py \
     steps/8_evaluate_maps/evaluate_maps.sh steps/8_evaluate_maps/evaluate_maps.py \
     steps/9_compare_maps/compare_maps.sh \
+    steps/10_create_raport/create_raport.sh steps/10_create_raport/create_raport.py \
     algorithms/*/run.sh algorithms/LVI-SAM/lvio/lvio_imu_virtual_frame.py \
     algorithms/lviorf/lvio/lvio_imu_virtual_frame.py algorithms/SR-LIVO/lvio/lvio_imu_virtual_frame.py \
     algorithms/PA-LVIO/lvio/lvio_imu_virtual_frame.py algorithms/mVIL-Fusion/lvio/lvio_imu_virtual_frame.py \
@@ -426,8 +432,9 @@ given, it also stops at once when there is no X display.
 Step 1 always keeps existing common bags, and Step 4 existing exports. Use the step scripts
 directly to rebuild them. Steps 5-9 always recompute: seconds for Steps 5-7, about a minute per
 sequence for Steps 8 and 9. The first run of Steps 7-9 builds their images (HDMapping about 6 min,
-the others 1-2 min). Steps 4-9 also run when some Step 3 runs failed (they skip those and list
-them as missing), but not after Ctrl-C.
+the others 1-2 min). Steps 4-10 also run when some Step 3 runs failed (they skip those and list
+them as missing), but not after Ctrl-C. Step 10 always writes `results/RAPORT.md` for every
+algorithm and sequence.
 
 ## Step 1 Prepare the common bags
 
@@ -997,6 +1004,40 @@ results/<sequence>/evaluation/visual/      (replaced on every run; about 1.7 GB 
 | `HDMAPPING_BUILD_JOBS` | compile jobs of the image build | `2` |
 | `ONLY_ALGOS`, `ONLY_SEQUENCES` | render only these maps / sequences | all |
 
+## Step 10 Create the report
+
+```shell
+./steps/10_create_raport/create_raport.sh
+```
+
+Writes `results/RAPORT.md`: one Markdown file with every result of Steps 3–9, for every algorithm,
+dataset and sequence. It holds data only: values are copied from the files the steps wrote, in
+`algorithms.conf` and `sequences.conf` order, with no ranking, highlighting or scoring. It runs on
+the host (`python3`, standard library only) and takes about a second.
+
+| Section | Content | Read from |
+| --- | --- | --- |
+| Algorithms | id, ROS distro, datasets, fork and pinned commit, links to `NOTES.md`, `export.yaml`, `run.sh`, `Dockerfile`, `config/` | `algorithms.conf`, `algorithms/<dir>/Dockerfile` (`ARG ..._COMMIT`) |
+| Datasets and sequences | original bag, ground-truth file, poses, duration and path length; the reference map (crop, points, bounds) | `sequences.conf`, Step 5 `metrics.json` and `ground_truth_tum.txt`, Step 8 `reference.json` |
+| Settings | every distinct setting recorded in the results (voxel sizes, RPE segment, time-shift sweep, registration tool and commit, metric thresholds, renderer and OpenCL device) | the per-run JSON files, `compare.log` |
+| Run and export status | Step 3 and Step 4 status and time per run; the runs without an export, with links to their logs | `run_summary.csv`, `export_summary.csv` (last row per run) |
+| Results across sequences | algorithms × sequences: APE, RPE, coverage, time shift, trajectory length / duration / rate, map points and kind | Steps 4-6 |
+| One section per sequence, grouped by dataset | status per step; the Step 5 plots (shown); the Step 4 previews (thumbnails); export, APE/RPE statistics (RMSE, mean, median, std, min, max), time shift, coverage; on BUNKER the registration, map metrics and the Step 9 views, mosaics, cloud statistics and render links | Steps 3-9 |
+| One subsection per run | run folder contents and sizes, logs, recorded topics; for a failed run the lines of `launch.log` that name an error, for a failed export the end of `export.log`; every field of `export.json`, `metrics.json`, `overlap/<id>.json`, `registration.json` (transform, fit) and the Step 8 metrics; links to each file and render | Steps 3-9 |
+
+- Links are relative to `results/`, so the folder can be moved or archived with the report.
+- The Step 5 plots and Step 4 previews are shown. The Step 9 renders (a few MB each) and mosaics
+  (tens of MB, up to about 50000 px a side) are only linked, with their size.
+- A run without a value names the reason in the table cell (`n/a`, `run failed`, `export failed`,
+  `not run`).
+- It always covers every algorithm and sequence (`ONLY_ALGOS` / `ONLY_SEQUENCES` are ignored) and
+  exits non-zero if a results file cannot be parsed (the file is listed at the end of the report).
+
+| Argument | Purpose | Default |
+| --- | --- | --- |
+| `--results-dir DIR` | results of Steps 3-9 | `results` |
+| `--output FILE` | the report | `<results-dir>/RAPORT.md` |
+
 # 3. Algorithms and their inputs
 
 Each algorithm gets what it uses: an IMU only where it uses one, the camera form it supports, and
@@ -1066,6 +1107,7 @@ The IMU–IMU rotation was checked against the bag data (within 1°).
 
 ```text
 results/
+├── RAPORT.md                                     Step 10: every result below in one report
 ├── run_summary.csv                               Step 3: one line per run
 ├── export_summary.csv                            Step 4: one line per export
 ├── evaluation/                                   Steps 5-8: trajectory_summary.*, overlap_summary.*,
